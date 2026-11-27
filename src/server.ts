@@ -38,6 +38,7 @@ import { decompileNative } from "./decompile.js";
 import { convertWpfToAvalonia } from "./convert.js";
 import { nextAttempt } from "./motivation.js";
 import { portMatrix } from "./matrix.js";
+import { portInstaller } from "./installer.js";
 import {
   getSession,
   saveSession,
@@ -794,6 +795,34 @@ server.registerTool(
   locked("poa.convert_wpf_to_avalonia", async ({ input, outputDir }) => {
     const r = await convertWpfToAvalonia({ input, outputDir });
     await appendLog(rootDir, { tool: "poa.convert_wpf_to_avalonia", ok: r.ok, files: r.filesCopied });
+    return json(r);
+  }),
+);
+
+// ----------------------------------------------------------- Installer porting (first-class)
+
+server.registerTool(
+  "poa.port_installer",
+  {
+    title: "Port an installer to a target OS's native package format",
+    description:
+      "Treats an installer as a distribution mechanism, not a program: inventories a payload directory and produces a target-native package definition (Linux deb, macOS pkg, Windows MSI) with fixed-argv build steps. Never copies the source OS's installer format. Honest limits: packaged binaries still need poa.assess_portability + poa.build/poa.verify; path/registry changes are declared degradations.",
+    inputSchema: {
+      payloadDir: z.string().describe("Directory containing the installation payload"),
+      outputDir: z.string().describe("Directory to write the target-native package definition/root"),
+      targetOs: z.string().describe("Target OS: linux | darwin | win32"),
+      targetArch: z.string().describe("Target architecture, e.g. x86_64"),
+      name: z.string().optional().describe("Package name (default: poa-ported-app)"),
+      version: z.string().optional().describe("Package version (default: 1.0.0)"),
+    },
+  },
+  locked("poa.port_installer", async ({ payloadDir, outputDir, targetOs, targetArch, name, version }) => {
+    const r = await portInstaller({
+      payloadDir, outputDir, targetOs, targetArch,
+      ...(name !== undefined ? { name } : {}),
+      ...(version !== undefined ? { version } : {}),
+    });
+    await appendLog(rootDir, { tool: "poa.port_installer", ok: r.ok, files: r.payload.files, format: r.targetFormat });
     return json(r);
   }),
 );
