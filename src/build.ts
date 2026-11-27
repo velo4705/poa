@@ -13,6 +13,7 @@ import { promises as fs } from "node:fs";
 import { cpus } from "node:os";
 import path from "node:path";
 import { ingest } from "./manifest.js";
+import { buildTimeoutMs, scaleNote } from "./limits.js";
 import type { PortSession } from "./session.js";
 
 export interface ActionResult {
@@ -24,7 +25,8 @@ export interface ActionResult {
   logTail?: string;
 }
 
-const TIMEOUT_BUILD_MS = 10 * 60 * 1000;
+// No fixed ceiling: big games/software take as long as the host needs.
+const TIMEOUT_BUILD_MS = buildTimeoutMs();
 const TIMEOUT_VERIFY_MS = 15 * 1000;
 
 /**
@@ -238,7 +240,7 @@ export async function buildPort(
     for (const f of await fs.readdir(managedOut)) {
       if (/\.(dll|exe)$/i.test(f)) artifacts.push({ path: path.join(managedOut, f), arch: target.arch });
     }
-    return { ok: true, stage: "build", detail: `dotnet build succeeded (${csprojs[0]})`, artifacts, logTail: tail(r.stdout, 20) };
+    return { ok: true, stage: "build", detail: `dotnet build succeeded (${csprojs[0]})`, artifacts, logTail: scaleNote(0) + "\n" + tail(r.stdout, 20) };
   }
 
   // CMake path (preferred, best cross support). POA_CMAKE_SOURCE wins if set;

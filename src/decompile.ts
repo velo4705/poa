@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
+import { decompileMaxFunctions, scaleNote } from "./limits.js";
 
 function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
@@ -64,7 +65,8 @@ export async function decompileNative(opts: {
 }): Promise<NativeDecompilation> {
   const input = path.resolve(opts.input);
   const out = path.resolve(opts.outputDir);
-  const notes = ["Ghidra pseudo-C, not compilable port source: Ghidra types/macros/vtables need repair."];
+  const stat = await fs.stat(input).catch(() => null);
+  const notes = ["Ghidra pseudo-C, not compilable port source: Ghidra types/macros/vtables need repair.", scaleNote(stat?.size ?? 0)];
   const empty: NativeDecompilation = { ok: false, input, outputDir: out, functions: 0, files: [], notes };
   const exists = await fs.access(input).then(() => true, () => false);
   if (!exists) return { ...empty, blocker: { what: "no input file", why: `path not found: ${input}` } };
@@ -79,7 +81,7 @@ export async function decompileNative(opts: {
   await fs.mkdir(scripts, { recursive: true });
   await fs.mkdir(decomp, { recursive: true });
   const filter = opts.filter ?? "";
-  const max = Math.max(1, Math.min(opts.maxFunctions ?? 40, 2000));
+  const max = opts.maxFunctions ?? decompileMaxFunctions(); // operator/host decides, no hard cap
   const javaScript = `import ghidra.app.script.GhidraScript;
 import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.decompiler.DecompileResults;

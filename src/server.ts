@@ -39,6 +39,7 @@ import { convertWpfToAvalonia } from "./convert.js";
 import { nextAttempt } from "./motivation.js";
 import { portMatrix } from "./matrix.js";
 import { portInstaller } from "./installer.js";
+import { hostBudget, scaleNote, sizeLabel, buildTimeoutMs, streamThresholdBytes } from "./limits.js";
 import {
   getSession,
   saveSession,
@@ -765,7 +766,7 @@ server.registerTool(
       input: z.string().describe("Native binary (PE/ELF/Mach-O) to decompile"),
       outputDir: z.string().describe("Directory for generated pseudo-C and Ghidra project"),
       filter: z.string().optional().describe("Only decompile functions whose names contain this substring"),
-      maxFunctions: z.number().int().min(1).max(2000).optional().describe("Max functions to decompile (default 40)"),
+      maxFunctions: z.number().int().min(1).optional().describe("Max functions to decompile (default: host budget; override with POA_DECOMPILE_MAX_FUNCTIONS)"),
     },
   },
   locked("poa.decompile_native", async ({ input, outputDir, filter, maxFunctions }) => {
@@ -796,6 +797,50 @@ server.registerTool(
     const r = await convertWpfToAvalonia({ input, outputDir });
     await appendLog(rootDir, { tool: "poa.convert_wpf_to_avalonia", ok: r.ok, files: r.filesCopied });
     return json(r);
+  }),
+);
+
+// ----------------------------------------------------------- Scale policy (user's PC decides)
+
+server.registerTool(
+  "poa.scale_check",
+  {
+    title: "Report the host budget for a large game/software port",
+    description:
+      "POA has no megabyte/gigabyte input cap — size depends on the user's PC. Reports measured CPU/RAM/disk and the effective streaming/timeout policy for an optional input path, plus how to raise budgets. Never refuses a port for size; it only tells you the host's real budget.",
+    inputSchema: {
+      input: z.string().optional().describe("Optional path to the game/software to size up"),
+    },
+  },
+  locked("poa.scale_check", async ({ input }) => {
+    const b = hostBudget();
+    const stat = input ? await (await import("node:fs")).promises.stat(path.resolve(input)).catch(() => null) : null;
+    const size = stat?.size ?? 0;
+    return json({
+      ok: true,
+      noSizeCap: true,
+      input: input ? path.resolve(input) : null,
+      sizeBytes: size,
+      sizeLabel: sizeLabel(size),
+      scaleNote: scaleNote(size),
+      host: {
+        cpus: b.cpuCount,
+        totalRamBytes: b.totalMemBytes,
+        freeRamBytes: b.freeMemBytes,
+        nodeHeapBytes: b.maxOldSpaceBytes,
+      },
+      policy: {
+        buildTimeoutMs: buildTimeoutMs(),
+        streamThresholdBytes: streamThresholdBytes(),
+        overrides: b.overrides,
+        hints: [
+          "Raise POA_MAX_BUILD_MS for very large builds.",
+          "Raise POA_DECOMPILE_MAX_FUNCTIONS for large engines.",
+          "Raise POA_STREAM_THRESHOLD_BYTES to force streaming on smaller files.",
+        ],
+      },
+      rule: "Input size is never a refusal. The user's CPU/RAM/disk and declared degradations decide feasibility.",
+    });
   }),
 );
 
