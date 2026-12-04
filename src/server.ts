@@ -814,8 +814,24 @@ server.registerTool(
   },
   locked("poa.scale_check", async ({ input }) => {
     const b = hostBudget();
-    const stat = input ? await (await import("node:fs")).promises.stat(path.resolve(input)).catch(() => null) : null;
-    const size = stat?.size ?? 0;
+    const abs = input ? path.resolve(input) : null;
+    const st = abs ? await (await import("node:fs")).promises.stat(abs).catch(() => null) : null;
+    let size = 0;
+    if (st?.isDirectory()) {
+      const { readdir } = await import("node:fs/promises");
+      async function walk(dir: string): Promise<number> {
+        let total = 0;
+        for (const e of await readdir(dir, { withFileTypes: true })) {
+          if (e.name === ".git" || e.name === "node_modules" || e.name === "target") continue;
+          const p = path.join(dir, e.name);
+          const s = await (await import("node:fs")).promises.stat(p).catch(() => null);
+          if (!s) continue;
+          total += s.isDirectory() ? await walk(p) : s.size;
+        }
+        return total;
+      }
+      size = await walk(abs!);
+    } else size = st?.size ?? 0;
     return json({
       ok: true,
       noSizeCap: true,

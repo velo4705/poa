@@ -243,6 +243,30 @@ export async function buildPort(
     return { ok: true, stage: "build", detail: `dotnet build succeeded (${csprojs[0]})`, artifacts, logTail: scaleNote(0) + "\n" + tail(r.stdout, 20) };
   }
 
+  // Rust/cargo path: fixed argv `cargo build`, target-dir isolated in .poa/build.
+  // Large game engines (Veloren, etc.) are cargo projects — size never decides.
+  if (await fs.access(path.join(source, "Cargo.toml")).then(() => true, () => false)) {
+    const cargo = await whichMany(["cargo"]);
+    if (!cargo) {
+      return { ok: false, stage: "build", detail: "cargo not found", blocker: { what: "cargo missing", why: "Cargo.toml source tree needs the Rust toolchain", ask: "nix shell nixpkgs#cargo" } };
+    }
+    const targetDir = path.join(buildDir, "cargo-target");
+    const r = await run(cargo, ["build", "--target-dir", targetDir], source, TIMEOUT_BUILD_MS);
+    if (r.code !== 0) {
+      return { ok: false, stage: "build", detail: `cargo build failed (exit ${r.code ?? "timeout"})`, logTail: scaleNote(0) + "\n" + tail(r.stdout + "\n" + r.stderr, 60) };
+    }
+    const artifacts: Array<{ path: string; arch: string }> = [];
+    const profileDir = path.join(targetDir, "debug");
+    if (await fs.stat(profileDir).then((s) => s.isDirectory(), () => false)) {
+      for (const f of await fs.readdir(profileDir)) {
+        const p = path.join(profileDir, f);
+        const st = await fs.stat(p);
+        if (st.isFile() && (st.mode & 0o111) !== 0 && !f.includes(".")) artifacts.push({ path: p, arch: target.arch });
+      }
+    }
+    return { ok: true, stage: "build", detail: `cargo build succeeded (${artifacts.length} binary(s))`, artifacts, logTail: scaleNote(0) + "\n" + tail(r.stdout, 20) };
+  }
+
   // CMake path (preferred, best cross support). POA_CMAKE_SOURCE wins if set;
   // then the root, then the usual embedded-build locations (zstd: ./build/cmake).
   const CMAKE_CANDIDATE_DIRS = ["", "build/cmake", "cmake", "CMake", "build"];
